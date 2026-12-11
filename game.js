@@ -15,13 +15,18 @@ const overlay = document.getElementById('overlay');
 const muteBtn = document.getElementById('mute');
 const FONT = '"Hiragino Maru Gothic ProN","Hiragino Sans","Yu Gothic","Meiryo",sans-serif';
 
+// 縦に持ったら、画面を縦長（540×960）にする。横なら 960×540
+let PORTRAIT = false, LW = W, LH = H;
 function fitCanvas() {
+  PORTRAIT = window.innerHeight > window.innerWidth;
+  stage.classList.toggle('portrait', PORTRAIT);
+  LW = PORTRAIT ? 540 : W; LH = PORTRAIT ? 960 : H;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
+  canvas.width = Math.round(LW * dpr);
+  canvas.height = Math.round(LH * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const r = stage.getBoundingClientRect();
-  stage.style.fontSize = Math.max(9, r.width / 960 * 16) + 'px';
+  stage.style.fontSize = Math.max(9, r.width / LW * 16) + 'px';
 }
 window.addEventListener('resize', fitCanvas);
 window.addEventListener('orientationchange', () => setTimeout(fitCanvas, 200));
@@ -112,7 +117,7 @@ let backdrop = 'title';
 
 function toLogical(e) {
   const r = canvas.getBoundingClientRect();
-  return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+  return { x: (e.clientX - r.left) / r.width * LW, y: (e.clientY - r.top) / r.height * LH };
 }
 
 window.addEventListener('keydown', e => {
@@ -140,15 +145,17 @@ window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; p
 canvas.addEventListener('pointerdown', e => {
   Sound.init();
   e.preventDefault();
-  const p = toLogical(e);
+  const q = toLogical(e), p = toWorld(q); // q＝画面の座標、p＝ゲームの中の座標
   pointer.down = true; pointer.x = p.x; pointer.y = p.y;
   try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 無視 */ }
   if (mode === 'paint') { paint.cx = p.x; paint.cy = p.y; paint.lastX = null; paintHit(); }
-  if (mode === 'run') { if (p.x < W * 0.4) squeeze(); else jump(); } // 左側＝すり抜け、右側＝ジャンプ
-  if (mode === 'select') selectTap(p.x, p.y);
+  if (mode === 'run') { // 左側＝すり抜け、右側＝ジャンプ（縦画面では左半分／右半分）
+    if (PORTRAIT ? q.x < LW / 2 : p.x < W * 0.4) squeeze(); else jump();
+  }
+  if (mode === 'select') { if (PORTRAIT) selectTapPortrait(q.x, q.y); else selectTap(p.x, p.y); }
 });
 canvas.addEventListener('pointermove', e => {
-  const p = toLogical(e);
+  const p = toWorld(toLogical(e));
   pointer.x = p.x; pointer.y = p.y;
   if (mode === 'paint' && (pointer.down || e.pointerType === 'mouse')) { paint.cx = p.x; paint.cy = p.y; }
 });
@@ -1064,10 +1071,11 @@ function drawMissions() {
   });
 }
 
-function drawPaint() {
+function drawPaint(P = PAINT_ALL) { // P で描く部品をえらぶ（縦画面では部品ごとに配置する）
   if (!bgGarage) buildGarage();
-  ctx.drawImage(bgGarage, 0, 0, W, H);
-  drawPeekWindow();
+  if (P.bg) ctx.drawImage(bgGarage, 0, 0, W, H);
+  if (P.window) drawPeekWindow();
+  if (P.bike) {
   // はみ出したペンキの汚れ（うすく）
   ctx.globalAlpha = 0.3; ctx.drawImage(paintCv, PX, PY); ctx.globalAlpha = 1;
   // 自転車＋塗った部分
@@ -1086,9 +1094,11 @@ function drawPaint() {
     drawCat(ctx, w.x, w.y - Math.abs(Math.sin(globalT * 10)) * 4, 1.3, { color: w.black ? '#16161c' : '#f2a65a', surprised: w.black });
   }
 
+  }
   const cov = paint.cov || 0;
   const t = paint.beat || 0, ph = t % BEAT, near = beatNear(t);
   const looking = paint.peek && paint.peek.st === 'look';
+  if (P.gou) {
   // ゴウ（拍に合わせて、ちょっと跳ねる）
   const bob = looking ? 0 : Math.max(0, 1 - ph / 0.15) * 6;
   drawGou(ctx, 140, 470 - bob, 1.25, { expr: paint.done && !paint.success ? 'panic' : looking ? 'normal' : 'grin', can: true, spots: Math.floor(cov * 10), sweat: looking || paint.time < 8 });
@@ -1096,11 +1106,13 @@ function drawPaint() {
     const say = looking ? '♪〜（なにもしてない）' : paint.combo >= 2 ? 'この感じ…部活ぶり！' : cov < 0.5 ? 'バレないはず…' : 'カンペキ…！';
     bubble(150, 270, say, 17);
   }
-  // 判定ネコ
+  }
+  if (P.judge) { // 判定ネコ
   drawCat(ctx, 900, 500, 1.4, { color: '#bdbdbd', surprised: cov >= PAINT_GOAL });
   bubble(860, 420, catComment(cov), 16);
+  }
 
-  // HUD
+  if (P.hud) {
   hudBox(14, 640);
   text('ステージ2　黒く塗れ！', 30, 30, 20, '#2b2233', 'left');
   text(`のこり ${Math.max(0, paint.time).toFixed(1)} 秒`, 30, 56, 18, paint.time < 6 ? '#e8414b' : '#2b2233', 'left');
@@ -1110,19 +1122,21 @@ function drawPaint() {
   ctx.strokeStyle = '#2b2233'; rrect(ctx, bx, by, bw, bh, 8); ctx.stroke();
   ctx.strokeStyle = '#ffe14d'; ctx.lineWidth = 4; line(ctx, bx + bw * PAINT_GOAL, by - 6, bx + bw * PAINT_GOAL, by + bh + 6);
   text(`黒さ ${Math.floor(cov * 100)}%（目標 ${PAINT_GOAL * 100}%）`, bx + bw / 2, 24, 14, '#2b2233');
-  // リズムメーター（元ドラマー）
+  }
+  if (P.rhythm) { // リズムメーター（元ドラマー）
   hudBox(668, 212);
   drawDrum(712, 50, 1 + Math.max(0, 1 - ph / 0.18) * 0.25, near < 0.11);
   text('リズム塗り', 800, 30, 16);
   text(paint.combo > 0 ? `${paint.combo} コンボ` : '拍に合わせてタップ', 800, 55, paint.combo > 0 ? 17 : 12, paint.combo > 0 ? '#c2337a' : '#5b4f63');
-  if (paint.spotted !== undefined) drawMissions();
+  }
+  if (P.missions && paint.spotted !== undefined) drawMissions();
 
   if (mode === 'paint' && !paint.done) {
-    if (paint.time > bike.time - 4) {
+    if (P.hints && paint.time > bike.time - 4) {
       text('ドラッグ／矢印キー＋Spaceで塗る。右のミッションにも挑戦！', W / 2, 496, 18, '#fff', 'center', '#2b2233', 5);
       text('「カッ」の拍に合わせてタップすると、ドカンと塗れる', W / 2, 522, 16, '#ffe14d', 'center', '#2b2233', 5);
     }
-    // カーソル（ブラシの大きさ＋スプレー缶）
+    if (P.cursor) { // カーソル（ブラシの大きさ＋スプレー缶）
     ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
     circle(ctx, paint.cx, paint.cy, BRUSH); ctx.stroke(); ctx.setLineDash([]);
     ctx.save(); ctx.translate(paint.cx + 22, paint.cy - 30); ctx.rotate(0.5);
@@ -1130,6 +1144,7 @@ function drawPaint() {
     rrect(ctx, -8, -4, 16, 30, 4); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#ccc'; ctx.fillRect(-4, -10, 8, 6); ctx.strokeRect(-4, -10, 8, 6);
     ctx.restore();
+    }
   }
 }
 
@@ -1407,7 +1422,8 @@ function drawObstacle(o) {
   }
 }
 
-function drawRun() {
+function drawRun(P = RUN_ALL) {
+  if (P.world) {
   const shx = run.shake > 0 ? rand(-6, 6) : 0, shy = run.shake > 0 ? rand(-4, 4) : 0;
   ctx.save(); ctx.translate(shx, shy);
   drawStreet(run.dist || 0, run.t || 0);
@@ -1434,11 +1450,12 @@ function drawRun() {
   drawPoliceCar(ctx, cx, GROUND + 4, run.t || 0);
   if (cx + 200 > 40 && run.end !== 'escaped') {
     const say = run.end === 'caught' ? 'はい、そこまで〜' : run.blockT > 0 ? 'すみませ〜ん、通してくださ〜い' : POLICE_LINES[run.lineI];
-    bubble(clamp(cx + 120, 120, W - 120), GROUND - 130, say, 16);
+    bubble(clamp(cx + 120, PORTRAIT ? 330 : 120, W - 120), GROUND - 130, say, 16);
   }
   ctx.restore();
+  }
 
-  // HUD
+  if (P.hud) {
   hudBox(14, 640);
   text('ステージ3　にげろ！（でも…）', 30, 30, 20, '#2b2233', 'left');
   let hearts = '';
@@ -1451,8 +1468,9 @@ function drawRun() {
   ctx.fillStyle = '#35b37a'; rrect(ctx, bx, by, Math.max(10, bw * m / GOAL_M), bh, 8); ctx.fill();
   ctx.strokeStyle = '#2b2233'; rrect(ctx, bx, by, bw, bh, 8); ctx.stroke();
   text(`${m} / ${GOAL_M} m`, bx + bw / 2, 24, 14);
+  }
 
-  if (mode === 'run' && !run.end) { // 画面ボタン（スマホ用。PCではキーの目印）
+  if (P.buttons && mode === 'run' && !run.end) { // 画面ボタン（スマホ用。PCではキーの目印）
     ctx.globalAlpha = 0.55;
     ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
     rrect(ctx, 16, 474, 210, 52, 14); ctx.fill(); ctx.stroke();
@@ -1461,7 +1479,7 @@ function drawRun() {
     text('↓ すり抜け', 121, 500, 20, pl.sq > 0 ? '#1f8a4c' : '#2b2233');
     text('↑ ジャンプ', W - 121, 500, 20);
   }
-  if (mode === 'run' && run.count > 0) {
+  if (P.count && mode === 'run' && run.count > 0) {
     text(COUNT_WORDS[clamp(run.countN - 1, 0, 3)], W / 2, H / 2 - 80, 64, '#fff', 'center', '#2b2233', 10);
     text('（元ドラマーのカウント）', W / 2, H / 2 - 30, 18, '#fff', 'center', '#2b2233', 5);
     text('ジャンプ：Space／↑／右側タップ　すり抜け：↓／左側タップ', W / 2, H / 2 + 12, 20, '#fff', 'center', '#2b2233', 6);
@@ -1576,6 +1594,193 @@ const scenes = {
 };
 
 // ============================================================
+// 縦画面（スマホを縦に持ったとき）
+// ゲームのルールと座標はそのまま。描く場所と大きさだけを変える
+// ============================================================
+const PAINT_ALL = { bg: 1, window: 1, bike: 1, gou: 1, judge: 1, hud: 1, rhythm: 1, missions: 1, cursor: 1, hints: 1 };
+const RUN_ALL = { world: 1, hud: 1, buttons: 1, count: 1 };
+const PV = { s: 0.915, tx: -250 * 0.915, ty: 176 - 70 * 0.915 }; // 塗るステージの自転車
+const RV = { s: 0.75, tx: -160 * 0.75, ty: 110 };                 // 逃げるステージの道
+const HUD_V = { s: 0.8, tx: 8 - 14 * 0.8, ty: 44 - 12 * 0.8 };   // 上の情報欄
+const BAND_S = 0.72, BAND_Y = 531;                                // 前置き・結末の絵
+const BAND_CENTER = { title: 460, howto: 460, story: 490, endPaint: 500, endCaught: 640, endEscaped: 470 };
+const GARAGE_SCENES = { story: 1, endPaint: 1 };
+
+function withView(v, fn) { ctx.save(); ctx.translate(v.tx, v.ty); ctx.scale(v.s, v.s); fn(); ctx.restore(); }
+function viewFor(m) { return m === 'paint' ? PV : m === 'run' ? RV : null; }
+function toWorld(q) {
+  if (!PORTRAIT) return q;
+  const v = viewFor(mode);
+  return v ? { x: (q.x - v.tx) / v.s, y: (q.y - v.ty) / v.s } : q;
+}
+
+// 粒は絵と同じ場所に。文字は画面の外にはみ出さないように寄せる
+function drawFxIn(v) {
+  withView(v, () => {
+    for (const p of particles) {
+      ctx.globalAlpha = clamp(p.life / p.max, 0, 1);
+      ctx.fillStyle = p.color; circle(ctx, p.x, p.y, p.r); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  });
+  for (const p of popups) {
+    const size = Math.round(p.size * Math.max(v.s, 0.85));
+    ctx.font = `bold ${size}px ${FONT}`;
+    const half = Math.min(ctx.measureText(p.t).width / 2 + 8, LW / 2 - 4);
+    const x = clamp(v.tx + p.x * v.s, half, LW - half), y = clamp(v.ty + p.y * v.s, 50, LH - 30);
+    ctx.globalAlpha = clamp(p.life * 2, 0, 1);
+    text(p.t, x, y, size, p.color, 'center', '#fff', 6);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function portraitGarageBg() {
+  if (!bgGarage) buildGarage();
+  const s = LH / H;
+  ctx.drawImage(bgGarage, (LW - W * s) / 2, 0, W * s, LH);
+}
+
+// ---------- ステージ1：縦に3枚 ----------
+const PCARD = { x: 14, w: 512, h: 226, ys: [118, 354, 590] };
+const POK = { x: 150, y: 890, w: 240, h: 56 };
+
+function selectTapPortrait(x, y) {
+  if (x > POK.x && x < POK.x + POK.w && y > POK.y && y < POK.y + POK.h) { confirmBike(); return; }
+  for (let i = 0; i < 3; i++) {
+    if (x > PCARD.x && x < PCARD.x + PCARD.w && y > PCARD.ys[i] && y < PCARD.ys[i] + PCARD.h) {
+      if (sel.i === i) confirmBike(); else { sel.i = i; Sound.click(); }
+      return;
+    }
+  }
+}
+
+function drawSelectPortrait() {
+  portraitGarageBg();
+  ctx.fillStyle = 'rgba(30,20,30,0.25)'; ctx.fillRect(0, 0, LW, LH);
+  ctx.fillStyle = 'rgba(255,252,240,0.92)'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
+  rrect(ctx, 8, 44, 524, 64, 14); ctx.fill(); ctx.stroke();
+  text('ステージ1　自転車をえらぶ', 22, 64, 20, '#2b2233', 'left');
+  text('タップでえらぶ。もう一度タップで決定', 22, 90, 14, '#5b4f63', 'left');
+  BIKE_KEYS.forEach((k, i) => {
+    const b = BIKES[k], on = sel.i === i;
+    const y0 = PCARD.ys[i] + (on ? Math.sin(globalT * 5) * 2 : 0);
+    ctx.fillStyle = on ? '#fffbe6' : 'rgba(255,252,240,0.85)';
+    ctx.strokeStyle = on ? '#ffcc00' : '#2b2233'; ctx.lineWidth = on ? 7 : 3;
+    rrect(ctx, PCARD.x, y0, PCARD.w, PCARD.h, 18); ctx.fill(); ctx.stroke();
+    const sc = b.scale * 0.72;
+    ctx.save(); ctx.translate(150 + b.off * sc, y0 + 165); ctx.scale(sc, sc);
+    drawBike(ctx, 0, 0, { kind: k, color: b.color, ang: on ? globalT * 3 : 0 });
+    ctx.restore();
+    text(b.name, 290, y0 + 38, 19, '#2b2233', 'left');
+    text('ぬりやすさ ' + stars(b.paint), 290, y0 + 76, 16, '#2b2233', 'left');
+    text('はやさ　　 ' + stars(b.speed), 290, y0 + 102, 16, '#2b2233', 'left');
+    text('すり抜け　 ' + stars(b.squeeze), 290, y0 + 128, 16, '#2b2233', 'left');
+    text(b.desc[0], 290, y0 + 166, 14, '#5b4f63', 'left');
+    text(b.desc[1], 290, y0 + 190, 14, '#5b4f63', 'left');
+  });
+  ctx.fillStyle = 'rgba(255,252,240,0.95)'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
+  rrect(ctx, 8, 826, 524, 54, 14); ctx.fill(); ctx.stroke();
+  drawGouHead(ctx, 42, 856, { expr: 'grin' });
+  text(BIKES[BIKE_KEYS[sel.i]].say, 78, 853, 16, '#2b2233', 'left');
+  const pulse = 1 + Math.sin(globalT * 6) * 0.03;
+  ctx.save(); ctx.translate(POK.x + POK.w / 2, POK.y + POK.h / 2); ctx.scale(pulse, pulse);
+  ctx.fillStyle = '#ffe14d'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
+  rrect(ctx, -POK.w / 2, -POK.h / 2, POK.w, POK.h, 14); ctx.fill(); ctx.stroke();
+  text('これにする！', 0, 1, 22);
+  ctx.restore();
+}
+
+// ---------- ステージ2：上に情報、真ん中に自転車、下にゴウ ----------
+function drawMissionsRow(x, y, w, h) {
+  const ms = missionStates(), cw = w / 3;
+  ctx.fillStyle = 'rgba(255,252,240,0.93)'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
+  rrect(ctx, x, y, w, h, 12); ctx.fill(); ctx.stroke();
+  ms.forEach((m, i) => {
+    const cx = x + cw * i + cw / 2;
+    if (m.st !== 'run') {
+      ctx.fillStyle = m.st === 'ok' ? 'rgba(53,179,122,0.2)' : 'rgba(232,65,75,0.14)';
+      rrect(ctx, x + cw * i + 4, y + 4, cw - 8, h - 8, 8); ctx.fill();
+    }
+    text(m.icon + m.label, cx, y + 19, 13);
+    text(m.sub, cx, y + 39, 12, '#5b4f63');
+    const st = m.st === 'ok' ? ['✔ 達成', '#1f8a4c'] : m.st === 'ng' ? ['✖ 失敗', '#e8414b'] : ['挑戦中', '#9a8fa3'];
+    text(st[0], cx, y + 57, 12, st[1]);
+  });
+}
+
+function drawPaintPortrait() {
+  portraitGarageBg();
+  withView(PV, () => drawPaint({ bike: 1, cursor: 1 }));
+  withView(HUD_V, () => drawPaint({ hud: 1 }));
+  withView({ s: 0.8, tx: 8 - 668 * 0.8, ty: 108 - 12 * 0.8 }, () => drawPaint({ rhythm: 1 }));
+  if (paint.spotted !== undefined) drawMissionsRow(186, 98, 346, 70);
+  withView({ s: 1.15, tx: 14 - 32 * 1.15, ty: 580 - 82 * 1.15 }, () => drawPaint({ window: 1 }));
+  withView({ s: 1.1, tx: 330 - 140 * 1.1, ty: 945 - 470 * 1.1 }, () => drawPaint({ gou: 1 }));
+  withView({ s: 1, tx: 470 - 900, ty: 950 - 500 }, () => drawPaint({ judge: 1 }));
+  if (mode === 'paint' && !paint.done && paint.time > bike.time - 4) {
+    text('なぞって塗る。ミッションにも挑戦', LW / 2, 520, 18, '#fff', 'center', '#2b2233', 5);
+    text('「カッ」に合わせてタップすると、ドカン', LW / 2, 546, 16, '#ffe14d', 'center', '#2b2233', 5);
+  }
+  drawFxIn(PV);
+}
+
+// ---------- ステージ3：上に道、下に大きなボタン ----------
+function drawRunPortrait() {
+  const viewH = H * RV.s, by = RV.ty + viewH;
+  ctx.fillStyle = '#7cc7ff'; ctx.fillRect(0, 0, LW, RV.ty + 2);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, RV.ty, LW, viewH); ctx.clip();
+  withView(RV, () => drawRun({ world: 1, count: 1 }));
+  ctx.restore();
+  ctx.fillStyle = '#6d6a75'; ctx.fillRect(0, by - 1, LW, LH - by + 1);
+  withView(HUD_V, () => drawRun({ hud: 1 }));
+  // パトカーが画面の外（左）にいるとき
+  const cx = lerp(-260, 120, clamp(run.police || 0, -0.3, 1.1));
+  if (mode === 'run' && run.count <= 0 && run.end !== 'escaped' && cx + 200 < 175) {
+    text('◀ おまわりさん', 12, RV.ty + 368, 16, '#fff', 'left', '#26408b', 5);
+  }
+  if (mode === 'run' && !run.end) {
+    const bt = by + 36, bh = LH - bt - 36, bw = LW / 2 - 18;
+    [['↓', 'すり抜け', 12, pl.sq > 0], ['↑', 'ジャンプ', LW / 2 + 6, false]].forEach(([ar, lb, x, on]) => {
+      ctx.fillStyle = on ? '#bff0d4' : 'rgba(255,255,255,0.88)'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 4;
+      rrect(ctx, x, bt, bw, bh, 24); ctx.fill(); ctx.stroke();
+      text(ar, x + bw / 2, bt + bh / 2 - 34, 72);
+      text(lb, x + bw / 2, bt + bh / 2 + 44, 28);
+    });
+  }
+  drawFxIn(RV);
+}
+
+// ---------- 前置き・結末：上に文章、下に絵 ----------
+// 上寄せの文章パネルがあれば、そのすぐ下に絵を置く
+function bandY() {
+  const pnl = overlay.classList.contains('top') && overlay.querySelector('.panel');
+  if (!pnl) return BAND_Y;
+  const r = pnl.getBoundingClientRect(), c = canvas.getBoundingClientRect();
+  const top = (r.bottom - c.top) / c.height * LH, bandH = H * BAND_S;
+  return clamp(top + Math.max(30, (LH - top - bandH) / 2 - 30), 160, LH - bandH - 20);
+}
+function drawBandScene(name) {
+  const y = bandY(), bottom = y + H * BAND_S;
+  const v = { s: BAND_S, tx: clamp(LW / 2 - (BAND_CENTER[name] || 480) * BAND_S, LW - W * BAND_S, 0), ty: y }; // 絵が画面の端まで届くように
+  if (GARAGE_SCENES[name]) {
+    portraitGarageBg();
+    ctx.fillStyle = '#8f8a80'; ctx.fillRect(0, bottom - 2, LW, LH);
+  } else {
+    ctx.fillStyle = '#7cc7ff'; ctx.fillRect(0, 0, LW, y + 2);
+    ctx.fillStyle = '#6d6a75'; ctx.fillRect(0, bottom - 2, LW, LH);
+  }
+  withView(v, scenes[name]);
+  drawFxIn(v);
+}
+
+function drawPortrait(name) {
+  if (name === 'paint') drawPaintPortrait();
+  else if (name === 'run') drawRunPortrait();
+  else if (name === 'select') drawSelectPortrait();
+  else drawBandScene(scenes[name] ? name : 'title');
+}
+
+// ============================================================
 // メインループ
 // ============================================================
 let last = performance.now();
@@ -1587,10 +1792,10 @@ function loop(now) {
   else if (mode === 'run') updateRun(dt);
   updateFx(dt);
 
-  ctx.clearRect(0, 0, W, H);
+  ctx.clearRect(0, 0, LW, LH);
   const scene = mode === 'overlay' ? backdrop : mode;
-  (scenes[scene] || scenes.title)();
-  drawFx();
+  if (PORTRAIT) drawPortrait(scene);
+  else { (scenes[scene] || scenes.title)(); drawFx(); }
   requestAnimationFrame(loop);
 }
 

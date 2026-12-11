@@ -120,10 +120,15 @@ canvas {
   z-index: 5;
 }
 
-#rotate-hint { display: none; color: #ffe14d; font-size: 18px; font-weight: bold; margin: 16px; text-align: center; }
-@media (orientation: portrait) {
-  #rotate-hint { display: block; }
+/* 縦に持ったとき：縦長の画面 */
+#stage.portrait {
+  width: min(100%, calc(100vh * 9 / 16));
+  width: min(100%, calc((100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 9 / 16));
+  aspect-ratio: 9 / 16;
 }
+#stage.portrait #overlay { padding: 0.5em; }
+#stage.portrait .panel { padding: 0.7em 1em 0.8em; }
+#stage.portrait .panel h1 { font-size: 2.1em; }
 
 /* 絵を隠さないよう、上に寄せる小さめのパネル */
 #overlay.top { padding: 0.6em; }
