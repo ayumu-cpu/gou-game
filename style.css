@@ -1,0 +1,131 @@
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #1b1b24;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+  color: #2b2233;
+}
+
+#stage {
+  position: relative;
+  width: min(100%, calc(100vh * 16 / 9));
+  width: min(100%, calc((100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 16 / 9));
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  font-size: 16px; /* JS で画面幅に合わせて変える */
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  background: #9fd8ff;
+}
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1.2em;
+}
+#overlay.show { display: flex; }
+#overlay.bottom { align-items: flex-end; }
+#overlay.top { align-items: flex-start; }
+
+.panel {
+  background: rgba(255, 252, 240, 0.94);
+  border: 0.22em solid #2b2233;
+  border-radius: 1.1em;
+  padding: 1em 1.6em 1.1em;
+  max-width: 44em;
+  text-align: center;
+  box-shadow: 0 0.4em 0 rgba(0, 0, 0, 0.35);
+  line-height: 1.55;
+}
+.panel h1 {
+  margin: 0 0 0.1em;
+  font-size: 2.6em;
+  letter-spacing: 0.04em;
+}
+.panel h1 span { color: #111; background: #ffe14d; padding: 0 0.15em; border-radius: 0.2em; }
+.panel h2 { margin: 0 0 0.3em; font-size: 1.6em; }
+.panel p { margin: 0.35em 0; font-size: 1.05em; }
+.panel .sub { font-size: 1.25em; font-weight: bold; color: #c2337a; }
+.panel .note { font-size: 0.85em; color: #5b4f63; }
+.panel .end { font-size: 1.3em; font-weight: bold; color: #c2337a; }
+.panel .score { font-size: 0.95em; color: #5b4f63; }
+.panel ul { text-align: left; margin: 0.3em auto; padding-left: 1.3em; font-size: 0.95em; max-width: 34em; }
+.panel li { margin: 0.15em 0; }
+.panel kbd {
+  display: inline-block;
+  border: 0.1em solid #2b2233;
+  border-bottom-width: 0.2em;
+  border-radius: 0.3em;
+  padding: 0 0.35em;
+  font-size: 0.85em;
+  background: #fff;
+  font-family: inherit;
+}
+
+.buttons { display: flex; gap: 0.8em; justify-content: center; flex-wrap: wrap; margin-top: 0.7em; }
+.buttons button {
+  font: inherit;
+  font-size: 1.1em;
+  font-weight: bold;
+  padding: 0.45em 1.2em;
+  border: 0.18em solid #2b2233;
+  border-radius: 0.8em;
+  background: #fff;
+  color: #2b2233;
+  cursor: pointer;
+  box-shadow: 0 0.22em 0 #2b2233;
+  touch-action: manipulation;
+}
+.buttons button.primary { background: #ffe14d; }
+.buttons button:active { transform: translateY(0.18em); box-shadow: 0 0.04em 0 #2b2233; }
+
+#mute {
+  position: absolute;
+  top: 0.5em;
+  right: 0.5em;
+  font: inherit;
+  font-size: 0.8em;
+  font-weight: bold;
+  padding: 0.25em 0.7em;
+  border: 0.15em solid #2b2233;
+  border-radius: 0.6em;
+  background: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+  touch-action: manipulation;
+  z-index: 5;
+}
+
+#rotate-hint { display: none; color: #ffe14d; font-size: 18px; font-weight: bold; margin: 16px; text-align: center; }
+@media (orientation: portrait) {
+  #rotate-hint { display: block; }
+}
+
+/* 絵を隠さないよう、上に寄せる小さめのパネル */
+#overlay.top { padding: 0.6em; }
+#overlay.top .panel { font-size: 0.82em; padding: 0.6em 1.2em 0.7em; line-height: 1.45; }
+#overlay.top .buttons { margin-top: 0.4em; }
