@@ -141,3 +141,7 @@ canvas {
 }
 #overlay.top .panel { max-width: 56em; }
 #overlay.top .buttons button { font-size: 0.95em; padding: 0.35em 1em; }
+.panel ul.missions { list-style: none; padding: 0; margin: 0.3em auto; max-width: 30em; }
+.panel ul.missions li { margin: 0.1em 0; }
+.panel .ok { color: #1f8a4c; }
+.panel .ng { color: #e8414b; }
