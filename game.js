@@ -74,7 +74,7 @@ const Sound = {
   },
   click() { this.tone(880, 0.06, 'square', 0.06); },
   spray() { this.noise(0.1, 0.05, 4200); },
-  jump() { this.tone(420, 0.16, 'square', 0.08, 900); },
+  jump() { this.tone(420, 0.16, 'square', 0.06, 900); this.snare(0.05); },
   jump2() { this.tone(600, 0.14, 'square', 0.07, 1300); },
   hit() { this.tone(300, 0.3, 'sawtooth', 0.12, 90); this.noise(0.15, 0.08, 800); },
   meow() { this.tone(900, 0.12, 'triangle', 0.08, 1300); this.tone(1300, 0.18, 'triangle', 0.07, 700, 0.1); },
@@ -84,6 +84,14 @@ const Sound = {
   win() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone(f, 0.16, 'square', 0.07, null, i * 0.11)); },
   lose() { [392, 370, 349, 262].forEach((f, i) => this.tone(f, i === 3 ? 0.7 : 0.28, 'sawtooth', 0.08, i === 3 ? 180 : null, i * 0.3)); },
   sorry() { this.tone(500, 0.2, 'triangle', 0.08, 380); this.tone(380, 0.35, 'triangle', 0.08, 300, 0.22); },
+  // ドラムまわり（ゴウは元ドラマー）
+  tick(accent) { this.tone(accent ? 1760 : 1320, 0.05, 'square', accent ? 0.05 : 0.03); },
+  stick() { this.tone(2600, 0.04, 'square', 0.06); this.noise(0.04, 0.05, 5000); },
+  kick() { this.tone(150, 0.14, 'sine', 0.22, 45); },
+  snare(v = 0.08) { this.noise(0.12, v, 1900); this.tone(220, 0.07, 'triangle', v * 0.6); },
+  hat() { this.noise(0.03, 0.02, 8000); },
+  crash() { this.noise(0.5, 0.07, 6000); },
+  whoosh() { this.tone(1400, 0.22, 'sine', 0.06, 300); this.noise(0.18, 0.04, 2500); },
 };
 
 function toggleMute() {
@@ -97,7 +105,7 @@ muteBtn.addEventListener('click', e => { e.stopPropagation(); Sound.init(); togg
 // ============================================================
 const keys = {};
 const pointer = { down: false, x: W / 2, y: H / 2 };
-let mode = 'overlay';   // overlay | paint | run
+let mode = 'overlay';   // overlay | select | paint | run
 let backdrop = 'title';
 
 function toLogical(e) {
@@ -118,7 +126,11 @@ window.addEventListener('keydown', e => {
     return;
   }
   keys[e.code] = true;
-  if (mode === 'run' && !e.repeat && (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW')) jump();
+  if (e.repeat) return;
+  if (mode === 'run' && (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW')) jump();
+  if (mode === 'run' && (e.code === 'ArrowDown' || e.code === 'KeyS' || e.code === 'ShiftLeft' || e.code === 'ShiftRight')) squeeze();
+  if (mode === 'paint' && e.code === 'Space') paintHit();
+  if (mode === 'select') selectKey(e.code);
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; pointer.down = false; });
@@ -129,8 +141,9 @@ canvas.addEventListener('pointerdown', e => {
   const p = toLogical(e);
   pointer.down = true; pointer.x = p.x; pointer.y = p.y;
   try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 無視 */ }
-  if (mode === 'paint') { paint.cx = p.x; paint.cy = p.y; paint.lastX = null; }
-  if (mode === 'run') jump();
+  if (mode === 'paint') { paint.cx = p.x; paint.cy = p.y; paint.lastX = null; paintHit(); }
+  if (mode === 'run') { if (p.x < W * 0.4) squeeze(); else jump(); } // 左側＝すり抜け、右側＝ジャンプ
+  if (mode === 'select') selectTap(p.x, p.y);
 });
 canvas.addEventListener('pointermove', e => {
   const p = toLogical(e);
@@ -177,13 +190,14 @@ function showOverlay(html, buttons, pos = 'center') {
 }
 function hideOverlay() { overlay.className = ''; overlay.innerHTML = ''; }
 
-let reachedStage2 = false;
+let reachedRun = false;
 
 function goTitle() {
   backdrop = 'title';
   showOverlay(
     `<h1>ゴウの<span>黒チャリ</span>大作戦</h1>
      <p class="sub">〜 フィクションのコメディゲーム 〜</p>
+     <p class="profile">主人公ゴウ：元・吹奏楽部のドラマー。人のすき間をすり抜けるのが得意。</p>
      <p class="note">この物語はフィクションです。ゴウは架空のキャラクターです。<br>
      現実では、人の自転車は持ち主のもの。ぜったいに真似しないでね。</p>`,
     [{ label: 'はじめる', primary: true, action: goStory }, { label: '遊び方', action: goHowto }]
@@ -195,12 +209,13 @@ function goHowto() {
   showOverlay(
     `<h2>遊び方</h2>
      <ul>
-       <li><b>ステージ1　黒く塗れ！</b>　自転車の上をなぞって黒く塗る。
-         マウスやタッチはドラッグ。キーボードは <kbd>←↑↓→</kbd> か <kbd>WASD</kbd> で動かし、<kbd>Space</kbd> を押している間だけ塗る。
-         制限時間内に <b>80%</b> 塗ればクリア。</li>
-       <li><b>ステージ2　にげろ！（でも…）</b>　自転車は自動で走る。
-         <kbd>Space</kbd> / <kbd>↑</kbd> / <kbd>W</kbd> / タップでジャンプ。空中でもう一回ジャンプできる。
-         3回ぶつかると、つかまる。おにぎりを取ると、パトカーが少し離れる。</li>
+       <li><b>ステージ1　自転車をえらぶ</b>　3台から1台。<kbd>←→</kbd> かタップでえらび、<kbd>Enter</kbd> かもう一度タップで決定。
+         自転車で、次のステージの難しさが変わる。</li>
+       <li><b>ステージ2　黒く塗れ！</b>　ドラッグでなぞって塗る（キーボードは <kbd>←↑↓→</kbd> で動かし <kbd>Space</kbd> で塗る）。目標は <b>80%</b>。
+         ゴウは元ドラマーなので、メトロノームの「カッ」に合わせて塗り始めると、ドカンと大きく塗れる。</li>
+       <li><b>ステージ3　にげろ！（でも…）</b>　ジャンプは <kbd>Space</kbd> / <kbd>↑</kbd> / 画面の右側をタップ（2段まで）。
+         すり抜けは <kbd>↓</kbd> / 画面の左側をタップ。人の列は跳んでも越えられない。すり抜けて通ると、パトカーが人の列で足止めされる。
+         3回ぶつかると、つかまる。</li>
        <li><kbd>M</kbd> か右上のボタンで、音のオン・オフ。</li>
      </ul>
      <p class="note">※フィクションのコメディゲームです。登場するものはすべて架空です。</p>`,
@@ -212,11 +227,10 @@ function goStory() {
   backdrop = 'story';
   Sound.bell();
   showOverlay(
-    `<p>ある日。ゴウは、ピンクの自転車を手に入れた。<br>
-     <span class="note">（どうやって？　…それは画面の外のお話。ここでは描きません）</span></p>
-     <p><b>ゴウ「このままじゃバレる…。黒く塗れば、バレないはず！」</b></p>
-     <p class="note">ナレーション「…バレます」</p>`,
-    [{ label: 'ステージ1へ', primary: true, action: startPaint }],
+    `<p>ある日。ゴウの前に、なぜか自転車が3台あった。<br>
+     <span class="note">（どうして？　…それは画面の外のお話。ここでは描きません）</span></p>
+     <p><b>ゴウ「黒く塗れば、バレないはず！」</b>　<span class="note">ナレーション「…バレます」</span></p>`,
+    [{ label: 'ステージ1へ', primary: true, action: startSelect }],
     'top'
   );
 }
@@ -317,9 +331,19 @@ function drawGou(c, x, y, s = 1, o = {}) { // y = 足元
   c.fillText('ゴ', 0, -66);
   // 腕
   c.strokeStyle = '#ff9a3c'; c.lineWidth = 10;
-  if (o.bow) { line(c, -18, -84, -24, -50); line(c, 18, -84, 24, -50); }
+  if (o.sticks) { /* 下で描く */ }
+  else if (o.bow) { line(c, -18, -84, -24, -50); line(c, 18, -84, 24, -50); }
   else if (o.can) { line(c, 18, -82, 38, -96); line(c, -18, -82, -30, -56); }
   else { line(c, -18, -82, -30, -56); line(c, 18, -82, 30, -56); }
+  if (o.sticks) { // ドラムスティック。1 と 2 で交互に振り上げる
+    const up = o.sticks === 1;
+    c.strokeStyle = '#ff9a3c'; c.lineWidth = 10;
+    const lh = up ? -102 : -62, rh = up ? -62 : -102;
+    line(c, -18, -82, -34, lh); line(c, 18, -82, 34, rh);
+    c.strokeStyle = '#a0622d'; c.lineWidth = 4;
+    line(c, -34, lh, -58, lh - (up ? 20 : 10)); line(c, 34, rh, 58, rh - (up ? 10 : 20));
+    c.fillStyle = '#ffd8ae'; circle(c, -34, lh, 5); c.fill(); circle(c, 34, rh, 5); c.fill();
+  }
   c.fillStyle = '#ffd8ae';
   if (o.can) {
     circle(c, 40, -98, 6); c.fill();
@@ -333,12 +357,20 @@ function drawGou(c, x, y, s = 1, o = {}) { // y = 足元
 }
 
 // ---------- 自転車（走る用の小さい自転車） ----------
-function drawBike(c, x, y, o = {}) { // x,y = 地面の接地点の中央
-  const col = o.color || '#ff7eb6', r = 30, wy = y - r, rx = x - 48, fx = x + 48, ang = o.ang || 0;
+function drawBike(c, x, y, o = {}) { // x,y = 地面の接地点の中央（前輪とサドルの位置はどの自転車も同じ）
+  const kind = o.kind || 'mama', S = kind === 'kids' ? 0.75 : 1;
+  const col = o.color || '#ff7eb6', r = 30 * S, wy = y - r, ang = o.ang || 0;
+  const fx = x + 48 * S, rx = kind === 'tandem' ? x - 120 : x - 48 * S;
   c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
-  // 車輪
+  if (kind === 'kids') { // 補助輪と旗
+    c.strokeStyle = '#777'; c.lineWidth = 3; line(c, rx, wy, rx - 14, y - 9);
+    c.strokeStyle = '#222'; circle(c, rx - 16, y - 9, 9); c.stroke();
+    c.strokeStyle = '#777'; c.lineWidth = 2.5; line(c, rx + 2, wy - 2, rx - 18, wy - 78);
+    c.fillStyle = '#ff8a2a'; c.strokeStyle = '#2b2233'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(rx - 18, wy - 78); c.lineTo(rx + 12, wy - 70); c.lineTo(rx - 16, wy - 62); c.closePath(); c.fill(); c.stroke();
+  }
   [rx, fx].forEach(wx => {
-    c.strokeStyle = o.tire || '#222'; c.lineWidth = 6; circle(c, wx, wy, r); c.stroke();
+    c.strokeStyle = o.tire || '#222'; c.lineWidth = 6 * S; circle(c, wx, wy, r); c.stroke();
     c.strokeStyle = '#999'; c.lineWidth = 1.6;
     for (let i = 0; i < 4; i++) {
       const a = ang + i * Math.PI / 4;
@@ -346,21 +378,30 @@ function drawBike(c, x, y, o = {}) { // x,y = 地面の接地点の中央
     }
     c.fillStyle = '#555'; circle(c, wx, wy, 4); c.fill();
   });
-  const bb = { x: x - 6, y: wy + 4 }, seat = { x: x - 22, y: wy - 40 }, head = { x: x + 32, y: wy - 42 };
-  c.strokeStyle = col; c.lineWidth = 7;
+  const bb = { x: x - 6 * S, y: wy + 4 * S }, seat = { x: x - 22 * S, y: wy - 40 * S }, head = { x: x + 32 * S, y: wy - 42 * S };
+  c.strokeStyle = col; c.lineWidth = 7 * S;
   c.beginPath();
-  c.moveTo(rx, wy); c.lineTo(bb.x, bb.y); c.lineTo(seat.x, seat.y); c.lineTo(rx, wy);
+  if (kind === 'tandem') {
+    const bb0 = { x: x - 78, y: wy + 4 }, seat0 = { x: x - 92, y: wy - 40 };
+    c.moveTo(rx, wy); c.lineTo(bb0.x, bb0.y); c.lineTo(seat0.x, seat0.y); c.lineTo(rx, wy);
+    c.moveTo(bb0.x, bb0.y); c.lineTo(bb.x, bb.y);
+    c.moveTo(seat0.x, seat0.y); c.lineTo(seat.x, seat.y);
+    c.moveTo(bb.x, bb.y); c.lineTo(seat.x, seat.y);
+  } else {
+    c.moveTo(rx, wy); c.lineTo(bb.x, bb.y); c.lineTo(seat.x, seat.y); c.lineTo(rx, wy);
+  }
   c.moveTo(bb.x, bb.y); c.lineTo(head.x, head.y); c.lineTo(seat.x, seat.y);
   c.moveTo(head.x, head.y); c.lineTo(fx, wy);
   c.stroke();
   if (o.blobs) { // まだら塗り
     c.fillStyle = '#16161c';
-    [[rx + 20, wy - 8, 7], [bb.x - 10, bb.y - 20, 8], [head.x - 14, head.y + 6, 6], [fx - 8, wy - 16, 6]].forEach(b => { circle(c, b[0], b[1], b[2]); c.fill(); });
+    [[rx + 20 * S, wy - 8, 7], [bb.x - 10, bb.y - 20 * S, 8], [head.x - 14 * S, head.y + 6, 6], [fx - 8, wy - 16 * S, 6]].forEach(b => { circle(c, b[0], b[1], b[2] * S); c.fill(); });
   }
-  c.fillStyle = '#222'; ellipse(c, seat.x, seat.y - 4, 13, 4.5);
+  c.fillStyle = '#222'; ellipse(c, seat.x, seat.y - 4, 13 * S, 4.5);
   c.strokeStyle = '#333'; c.lineWidth = 4;
-  line(c, head.x, head.y, head.x + 4, head.y - 14); line(c, head.x + 4, head.y - 14, head.x + 18, head.y - 16);
-  if (o.basket !== false) {
+  if (kind === 'tandem') { ellipse(c, x - 92, wy - 44, 13, 4.5); line(c, x - 82, wy - 48, x - 58, wy - 54); }
+  line(c, head.x, head.y, head.x + 4 * S, head.y - 14 * S); line(c, head.x + 4 * S, head.y - 14 * S, head.x + 18 * S, head.y - 16 * S);
+  if (kind === 'mama' && o.basket !== false) {
     c.fillStyle = col; c.strokeStyle = '#2b2233'; c.lineWidth = 2;
     rrect(c, head.x + 6, head.y - 6, 30, 20, 3); c.fill(); c.stroke();
     c.fillStyle = '#fff'; c.fillRect(head.x + 14, head.y + 1, 14, 7);
@@ -376,11 +417,11 @@ function drawLeg(c, hx, hy, p, col) {
 }
 
 function drawRider(c, x, y, o = {}) {
-  const r = 30, wy = y - r, ang = o.ang || 0;
-  const bb = { x: x - 6, y: wy + 4 }, seat = { x: x - 22, y: wy - 40 }, bar = { x: x + 46, y: wy - 58 };
-  const pa = ang * 0.5;
-  const p1 = { x: bb.x + Math.cos(pa) * 12, y: bb.y + Math.sin(pa) * 12 };
-  const p2 = { x: bb.x - Math.cos(pa) * 12, y: bb.y - Math.sin(pa) * 12 };
+  const S = o.kind === 'kids' ? 0.75 : 1, r = 30 * S, wy = y - r, ang = o.ang || 0;
+  const bb = { x: x - 6 * S, y: wy + 4 * S }, seat = { x: x - 22 * S, y: wy - 40 * S }, bar = { x: x + 46 * S, y: wy - 58 * S };
+  const pa = ang * 0.5, pr = 12 * S;
+  const p1 = { x: bb.x + Math.cos(pa) * pr, y: bb.y + Math.sin(pa) * pr };
+  const p2 = { x: bb.x - Math.cos(pa) * pr, y: bb.y - Math.sin(pa) * pr };
   drawLeg(c, seat.x + 4, seat.y - 6, p2, '#232c55');
   drawBike(c, x, y, o);
   drawLeg(c, seat.x + 4, seat.y - 6, p1, '#2d3a6b');
@@ -573,7 +614,7 @@ function buildGarage() {
 // ============================================================
 const particles = [];
 const popups = [];
-function addPopup(t, x, y, color = '#e8414b', size = 28) { popups.push({ t, x, y, color, size, life: 1.1 }); }
+function addPopup(t, x, y, color = '#e8414b', size = 28, life = 1.1) { popups.push({ t, x, y, color, size, life }); }
 function updateFx(dt) {
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
@@ -599,10 +640,111 @@ function drawFx() {
 }
 
 // ============================================================
-// ステージ1：黒く塗れ！
+// 自転車の種類（ステージ1で選ぶ）
+// ============================================================
+const BIKES = {
+  mama: {
+    kind: 'mama', name: 'ピンクのママチャリ', color: '#ff7eb6', paint: 3, speed: 3, squeeze: 3,
+    desc: ['いちばん、ふつう。', 'カゴに名札がついてる。'], say: 'ゴウ「王道…かな」',
+    time: 25, jump: 1, speedMul: 1, sqTime: 0.75, scale: 1.55, off: 0,
+  },
+  kids: {
+    kind: 'kids', name: '子ども用（補助輪つき）', color: '#58c4f5', paint: 5, speed: 2, squeeze: 5,
+    desc: ['小さいから、塗るのは楽。', 'ジャンプは低い。すり抜けは得意。'], say: 'ゴウ「ひざが、顔に当たる…」',
+    time: 22, jump: 0.86, speedMul: 0.92, sqTime: 1.1, scale: 1.9, off: 0,
+  },
+  tandem: {
+    kind: 'tandem', name: '二人乗りタンデム', color: '#f5b82e', paint: 1, speed: 5, squeeze: 1,
+    desc: ['大きくて、塗るのが大変。', '速くて、高く跳べる。'], say: 'ゴウ「うしろの席、だれも乗ってない…」',
+    time: 30, jump: 1.12, speedMul: 1.12, sqTime: 0.5, scale: 1.12, off: 36,
+  },
+};
+const BIKE_KEYS = ['mama', 'kids', 'tandem'];
+let bike = BIKES.mama;
+const BEAT = 0.5; // 120 BPM。ゴウは元・吹奏楽部のドラマー
+
+function hudBox(x, w) {
+  ctx.fillStyle = 'rgba(255,252,240,0.92)'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
+  rrect(ctx, x, 12, w, 60, 14); ctx.fill(); ctx.stroke();
+}
+
+// ============================================================
+// ステージ1：自転車をえらぶ
+// ============================================================
+const sel = { i: 0 };
+const CARD_X = [170, 480, 790], CARD_Y = 96, CARD_W = 280, CARD_H = 350;
+const OK_BTN = { x: 706, y: 466, w: 230, h: 56 };
+
+function startSelect() {
+  hideOverlay();
+  mode = 'select';
+  particles.length = 0; popups.length = 0;
+}
+function confirmBike() {
+  bike = BIKES[BIKE_KEYS[sel.i]];
+  Sound.snare(0.1); Sound.crash();
+  buildMask();
+  startPaint();
+}
+function selectKey(code) {
+  if (code === 'ArrowLeft' || code === 'KeyA') { sel.i = (sel.i + 2) % 3; Sound.click(); }
+  else if (code === 'ArrowRight' || code === 'KeyD') { sel.i = (sel.i + 1) % 3; Sound.click(); }
+  else if (code === 'Enter' || code === 'Space') confirmBike();
+}
+function selectTap(x, y) {
+  if (x > OK_BTN.x && x < OK_BTN.x + OK_BTN.w && y > OK_BTN.y && y < OK_BTN.y + OK_BTN.h) { confirmBike(); return; }
+  for (let i = 0; i < 3; i++) {
+    const cx = CARD_X[i];
+    if (x > cx - CARD_W / 2 && x < cx + CARD_W / 2 && y > CARD_Y - 10 && y < CARD_Y + CARD_H) {
+      if (sel.i === i) confirmBike(); else { sel.i = i; Sound.click(); }
+      return;
+    }
+  }
+}
+function stars(n) { return '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n); }
+
+function drawSelect() {
+  if (!bgGarage) buildGarage();
+  ctx.drawImage(bgGarage, 0, 0, W, H);
+  ctx.fillStyle = 'rgba(30,20,30,0.25)'; ctx.fillRect(0, 0, W, H);
+  BIKE_KEYS.forEach((k, i) => {
+    const b = BIKES[k], cx = CARD_X[i], on = sel.i === i;
+    const y0 = CARD_Y + (on ? -6 + Math.sin(globalT * 5) * 3 : 0);
+    ctx.fillStyle = on ? '#fffbe6' : 'rgba(255,252,240,0.85)';
+    ctx.strokeStyle = on ? '#ffcc00' : '#2b2233'; ctx.lineWidth = on ? 7 : 3;
+    rrect(ctx, cx - CARD_W / 2, y0, CARD_W, CARD_H, 18); ctx.fill(); ctx.stroke();
+    ctx.save(); ctx.translate(cx + b.off * b.scale, y0 + 190); ctx.scale(b.scale, b.scale);
+    drawBike(ctx, 0, 0, { kind: k, color: b.color, ang: on ? globalT * 3 : 0 });
+    ctx.restore();
+    text(b.name, cx, y0 + 218, 19);
+    text('ぬりやすさ ' + stars(b.paint), cx, y0 + 250, 15);
+    text('はやさ　　 ' + stars(b.speed), cx, y0 + 272, 15);
+    text('すり抜け　 ' + stars(b.squeeze), cx, y0 + 294, 15);
+    text(b.desc[0], cx, y0 + 320, 13, '#5b4f63');
+    text(b.desc[1], cx, y0 + 338, 13, '#5b4f63');
+  });
+  hudBox(14, 640);
+  text('ステージ1　自転車をえらぶ', 30, 30, 20, '#2b2233', 'left');
+  text('←→ かタップでえらぶ。もう一度タップか Enter で決定', 30, 56, 15, '#5b4f63', 'left');
+  // ゴウのひとこと
+  ctx.fillStyle = 'rgba(255,252,240,0.95)'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
+  rrect(ctx, 16, 470, 660, 52, 14); ctx.fill(); ctx.stroke();
+  drawGouHead(ctx, 52, 500, { expr: 'grin' });
+  text(BIKES[BIKE_KEYS[sel.i]].say, 92, 496, 18, '#2b2233', 'left');
+  // 決定ボタン
+  const pulse = 1 + Math.sin(globalT * 6) * 0.03;
+  ctx.save(); ctx.translate(OK_BTN.x + OK_BTN.w / 2, OK_BTN.y + OK_BTN.h / 2); ctx.scale(pulse, pulse);
+  ctx.fillStyle = '#ffe14d'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
+  rrect(ctx, -OK_BTN.w / 2, -OK_BTN.h / 2, OK_BTN.w, OK_BTN.h, 14); ctx.fill(); ctx.stroke();
+  text('これにする！', 0, 1, 22);
+  ctx.restore();
+}
+
+// ============================================================
+// ステージ2：黒く塗れ！
 // ============================================================
 const PX = 270, PY = 110, PW = 560, PH = 340;
-const PAINT_TIME = 25, PAINT_GOAL = 0.8, BRUSH = 24, PAINT_COL = '#16161c';
+const PAINT_GOAL = 0.8, BRUSH = 24, PAINT_COL = '#16161c';
 const maskCv = mkCanvas(PW, PH), paintCv = mkCanvas(PW, PH), tmpCv = mkCanvas(PW, PH);
 const maskCtx = maskCv.getContext('2d');
 const paintCtx = paintCv.getContext('2d', { willReadFrequently: true });
@@ -612,30 +754,58 @@ let maskIdx = [];
 function buildMask() {
   const m = maskCtx;
   m.clearRect(0, 0, PW, PH);
-  m.strokeStyle = m.fillStyle = '#ff7eb6';
+  m.strokeStyle = m.fillStyle = bike.color;
   m.lineCap = 'round'; m.lineJoin = 'round';
-  [130, 430].forEach(wx => {
-    m.lineWidth = 20; circle(m, wx, 240, 78); m.stroke();
+  const wheel = (wx, wy, r, lw) => {
+    m.lineWidth = lw; circle(m, wx, wy, r); m.stroke();
     m.lineWidth = 4;
     for (let i = 0; i < 4; i++) {
-      const a = i * Math.PI / 4 + 0.2;
-      line(m, wx + Math.cos(a) * 72, 240 + Math.sin(a) * 72, wx - Math.cos(a) * 72, 240 - Math.sin(a) * 72);
+      const a = i * Math.PI / 4 + 0.2, s = r - 6;
+      line(m, wx + Math.cos(a) * s, wy + Math.sin(a) * s, wx - Math.cos(a) * s, wy - Math.sin(a) * s);
     }
-    circle(m, wx, 240, 11); m.fill();
-  });
-  m.lineWidth = 18;
-  m.beginPath();
-  m.moveTo(130, 240); m.lineTo(265, 250); m.lineTo(235, 125); m.closePath();
-  m.moveTo(265, 250); m.lineTo(390, 135); m.lineTo(235, 125);
-  m.moveTo(390, 135); m.lineTo(430, 240);
-  m.stroke();
-  m.lineWidth = 12; line(m, 235, 125, 230, 110);
-  m.beginPath(); m.ellipse(226, 104, 44, 14, 0, 0, Math.PI * 2); m.fill();
-  m.beginPath(); m.moveTo(388, 132); m.lineTo(398, 82); m.lineTo(448, 76); m.stroke();
-  rrect(m, 404, 90, 96, 62, 8); m.fill();
-  circle(m, 265, 250, 22); m.fill();
-  m.lineWidth = 10; line(m, 250, 274, 282, 228);
-
+    circle(m, wx, wy, 11); m.fill();
+  };
+  if (bike.kind === 'kids') {
+    wheel(180, 265, 55, 18); wheel(380, 265, 55, 18);
+    m.lineWidth = 8; line(m, 180, 265, 128, 305); circle(m, 128, 305, 18); m.stroke();
+    m.lineWidth = 16; m.beginPath();
+    m.moveTo(180, 265); m.lineTo(275, 270); m.lineTo(255, 185); m.closePath();
+    m.moveTo(275, 270); m.lineTo(350, 180); m.lineTo(255, 185);
+    m.moveTo(350, 180); m.lineTo(380, 265);
+    m.stroke();
+    m.lineWidth = 10; line(m, 255, 185, 252, 175);
+    m.beginPath(); m.ellipse(250, 170, 32, 11, 0, 0, Math.PI * 2); m.fill();
+    m.lineWidth = 12; m.beginPath(); m.moveTo(350, 180); m.lineTo(345, 128); m.lineTo(392, 122); m.stroke();
+    circle(m, 275, 270, 16); m.fill();
+  } else if (bike.kind === 'tandem') {
+    wheel(85, 250, 70, 19); wheel(475, 250, 70, 19);
+    m.lineWidth = 16; m.beginPath();
+    m.moveTo(85, 250); m.lineTo(200, 258); m.lineTo(185, 135); m.closePath();
+    m.moveTo(200, 258); m.lineTo(330, 258); m.lineTo(320, 135); m.lineTo(185, 135);
+    m.moveTo(320, 135); m.lineTo(425, 138); m.lineTo(330, 258);
+    m.moveTo(425, 138); m.lineTo(475, 250);
+    m.stroke();
+    m.lineWidth = 10; line(m, 185, 135, 182, 122); line(m, 320, 135, 317, 122);
+    m.beginPath(); m.ellipse(180, 116, 38, 12, 0, 0, Math.PI * 2); m.fill();
+    m.beginPath(); m.ellipse(315, 116, 38, 12, 0, 0, Math.PI * 2); m.fill();
+    m.lineWidth = 12; m.beginPath(); m.moveTo(423, 135); m.lineTo(432, 90); m.lineTo(476, 84); m.stroke();
+    m.lineWidth = 10; line(m, 300, 124, 262, 104);
+    circle(m, 200, 258, 18); m.fill(); circle(m, 330, 258, 18); m.fill();
+  } else {
+    wheel(130, 240, 78, 20); wheel(430, 240, 78, 20);
+    m.lineWidth = 18;
+    m.beginPath();
+    m.moveTo(130, 240); m.lineTo(265, 250); m.lineTo(235, 125); m.closePath();
+    m.moveTo(265, 250); m.lineTo(390, 135); m.lineTo(235, 125);
+    m.moveTo(390, 135); m.lineTo(430, 240);
+    m.stroke();
+    m.lineWidth = 12; line(m, 235, 125, 230, 110);
+    m.beginPath(); m.ellipse(226, 104, 44, 14, 0, 0, Math.PI * 2); m.fill();
+    m.beginPath(); m.moveTo(388, 132); m.lineTo(398, 82); m.lineTo(448, 76); m.stroke();
+    rrect(m, 404, 90, 96, 62, 8); m.fill();
+    circle(m, 265, 250, 22); m.fill();
+    m.lineWidth = 10; line(m, 250, 274, 282, 228);
+  }
   const d = m.getImageData(0, 0, PW, PH).data;
   maskIdx = [];
   for (let y = 0; y < PH; y += 2)
@@ -650,8 +820,8 @@ function startPaint() {
   hideOverlay();
   mode = 'paint';
   Object.assign(paint, {
-    time: PAINT_TIME, cov: 0, covT: 0, cx: PX + PW / 2, cy: PY + PH / 2, lastX: null, lastY: null,
-    sprayT: 0, done: false, doneT: 0, success: false, keysUsed: false, bellT: 3,
+    time: bike.time, cov: 0, covT: 0, cx: PX + PW / 2, cy: PY + PH / 2, lastX: null, lastY: null,
+    sprayT: 0, done: false, doneT: 0, success: false, bellT: 3, beat: 0, beatN: 0, combo: 0, best: 0,
   });
   paintCtx.clearRect(0, 0, PW, PH);
   particles.length = 0; popups.length = 0;
@@ -667,6 +837,15 @@ function dab(x, y) {
     circle(paintCtx, dx, ly + len, 4); paintCtx.fill();
   }
 }
+function bigDab(x, y, mul) { // 拍ぴったりの一撃
+  const lx = x - PX, ly = y - PY;
+  paintCtx.fillStyle = PAINT_COL;
+  circle(paintCtx, lx, ly, BRUSH * 1.8 * mul); paintCtx.fill();
+  for (let i = 0; i < 10; i++) {
+    const a = rand(0, Math.PI * 2), d = BRUSH * rand(1.8, 3) * mul;
+    circle(paintCtx, lx + Math.cos(a) * d, ly + Math.sin(a) * d, rand(4, 10)); paintCtx.fill();
+  }
+}
 function strokePaint(x0, y0, x1, y1) {
   const d = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(d / 8));
   for (let i = 1; i <= n; i++) dab(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n);
@@ -677,8 +856,26 @@ function computeCoverage() {
   for (let k = 0; k < maskIdx.length; k++) if (d[maskIdx[k]] > 100) n++;
   return maskIdx.length ? n / maskIdx.length : 0;
 }
+function beatNear(t) { const ph = t % BEAT; return Math.min(ph, BEAT - ph); }
+
+// タップ／Space を押した瞬間。拍に合っていれば、ドカンと塗れる
+function paintHit() {
+  if (mode !== 'paint' || paint.done) return;
+  if (beatNear(paint.beat) < 0.11) {
+    paint.combo++; paint.best = Math.max(paint.best, paint.combo);
+    bigDab(paint.cx, paint.cy, 1 + Math.min(paint.combo - 1, 3) * 0.2);
+    Sound.snare(0.1);
+    if (paint.combo % 4 === 0) Sound.crash();
+    addPopup(paint.combo >= 4 ? 'ドラマーの血がさわぐ！' : 'ジャスト！', paint.cx, paint.cy - 60, '#c2337a', paint.combo >= 4 ? 28 : 26);
+    for (let i = 0; i < 12; i++) particles.push({ x: paint.cx, y: paint.cy, vx: rand(-260, 260), vy: rand(-260, 120), g: 600, r: rand(2, 5), life: 0.5, max: 0.5, color: '#16161c' });
+  } else {
+    paint.combo = 0;
+  }
+}
 
 function updatePaint(dt) {
+  paint.beat += dt;
+  if (paint.beat >= (paint.beatN + 1) * BEAT) { paint.beatN++; if (!paint.done) Sound.tick(paint.beatN % 4 === 0); }
   if (paint.done) {
     paint.doneT -= dt;
     if (paint.doneT <= 0) paintResult();
@@ -694,7 +891,6 @@ function updatePaint(dt) {
     const l = Math.hypot(dx, dy);
     paint.cx = clamp(paint.cx + dx / l * 430 * dt, 0, W);
     paint.cy = clamp(paint.cy + dy / l * 430 * dt, 0, H);
-    paint.keysUsed = true;
   }
   const painting = pointer.down || keys.Space;
   if (painting) {
@@ -728,11 +924,41 @@ function updatePaint(dt) {
 }
 
 function catComment(cov) {
-  if (cov < 0.2) return 'ピンクだにゃ';
+  if (cov < 0.2) return bike.kind === 'mama' ? 'ピンクだにゃ' : 'まだ色つきだにゃ';
   if (cov < 0.45) return 'スポークも塗るにゃ';
   if (cov < 0.65) return 'まだらだにゃ';
   if (cov < PAINT_GOAL) return 'あとちょっとにゃ';
   return 'まっくろにゃ';
+}
+
+function drawDrum(x, y, s = 1, hot = false) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.lineWidth = 2.5; ctx.strokeStyle = '#2b2233';
+  ctx.fillStyle = hot ? '#ff5577' : '#e8414b'; rrect(ctx, -24, -8, 48, 22, 4); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 2;
+  for (let i = -18; i <= 12; i += 12) line(ctx, i, -6, i + 6, 12);
+  ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 2.5; ctx.fillStyle = '#f4f1e8';
+  ctx.beginPath(); ctx.ellipse(0, -8, 24, 7, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#a0622d'; ctx.lineWidth = 4;
+  line(ctx, -30, -30, -6, -12); line(ctx, 30, -30, 6, -12);
+  ctx.restore();
+}
+
+function drawPaintDecor() {
+  ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 2;
+  if (bike.kind === 'mama') { // 塗れない名札
+    ctx.fillStyle = '#fff'; rrect(ctx, PX + 426, PY + 106, 54, 26, 4); ctx.fill(); ctx.stroke();
+    text('なふだ', PX + 453, PY + 120, 14);
+    ctx.fillStyle = '#ffcc33'; circle(ctx, PX + 452, PY + 70, 9); ctx.fill(); ctx.stroke();
+  } else if (bike.kind === 'kids') { // 塗れない旗
+    ctx.strokeStyle = '#777'; ctx.lineWidth = 4; line(ctx, PX + 176, PY + 262, PX + 150, PY + 60);
+    ctx.fillStyle = '#ff8a2a'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(PX + 150, PY + 60); ctx.lineTo(PX + 222, PY + 80); ctx.lineTo(PX + 152, PY + 100); ctx.closePath(); ctx.fill(); ctx.stroke();
+    text('ちびっこ', PX + 178, PY + 80, 12, '#fff');
+    ctx.fillStyle = '#ffcc33'; circle(ctx, PX + 394, PY + 112, 8); ctx.fill(); ctx.stroke();
+  } else {
+    ctx.fillStyle = '#ffcc33'; circle(ctx, PX + 472, PY + 74, 9); ctx.fill(); ctx.stroke();
+  }
 }
 
 function drawPaint() {
@@ -740,7 +966,7 @@ function drawPaint() {
   ctx.drawImage(bgGarage, 0, 0, W, H);
   // はみ出したペンキの汚れ（うすく）
   ctx.globalAlpha = 0.3; ctx.drawImage(paintCv, PX, PY); ctx.globalAlpha = 1;
-  // ピンクの自転車＋塗った部分
+  // 自転車＋塗った部分
   ctx.drawImage(maskCv, PX, PY);
   tmpCtx.globalCompositeOperation = 'source-over';
   tmpCtx.clearRect(0, 0, PW, PH);
@@ -749,34 +975,39 @@ function drawPaint() {
   tmpCtx.drawImage(maskCv, 0, 0);
   tmpCtx.globalCompositeOperation = 'source-over';
   ctx.drawImage(tmpCv, PX, PY);
-  // 塗れない名札とベル
-  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 2;
-  rrect(ctx, PX + 426, PY + 106, 54, 26, 4); ctx.fill(); ctx.stroke();
-  text('なふだ', PX + 453, PY + 120, 14);
-  ctx.fillStyle = '#ffcc33'; circle(ctx, PX + 452, PY + 70, 9); ctx.fill(); ctx.stroke();
+  drawPaintDecor();
 
   const cov = paint.cov || 0;
-  // ゴウ
-  drawGou(ctx, 140, 470, 1.25, { expr: paint.done && !paint.success ? 'panic' : 'grin', can: true, spots: Math.floor(cov * 10), sweat: paint.time < 8 });
-  if (!paint.done) bubble(150, 270, cov < 0.5 ? 'バレないはず…' : 'カンペキ…！', 17);
+  const t = paint.beat || 0, ph = t % BEAT, near = beatNear(t);
+  // ゴウ（拍に合わせて、ちょっと跳ねる）
+  const bob = Math.max(0, 1 - ph / 0.15) * 6;
+  drawGou(ctx, 140, 470 - bob, 1.25, { expr: paint.done && !paint.success ? 'panic' : 'grin', can: true, spots: Math.floor(cov * 10), sweat: paint.time < 8 });
+  if (!paint.done) bubble(150, 270, paint.combo >= 2 ? 'この感じ…部活ぶり！' : cov < 0.5 ? 'バレないはず…' : 'カンペキ…！', 17);
   // 判定ネコ
   drawCat(ctx, 900, 500, 1.4, { color: '#bdbdbd', surprised: cov >= PAINT_GOAL });
   bubble(860, 420, catComment(cov), 16);
 
   // HUD
-  ctx.fillStyle = 'rgba(255,252,240,0.92)'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
-  rrect(ctx, 14, 12, 640, 60, 14); ctx.fill(); ctx.stroke();
-  text('ステージ1　黒く塗れ！', 30, 30, 20, '#2b2233', 'left');
+  hudBox(14, 640);
+  text('ステージ2　黒く塗れ！', 30, 30, 20, '#2b2233', 'left');
   text(`のこり ${Math.max(0, paint.time).toFixed(1)} 秒`, 30, 56, 18, paint.time < 6 ? '#e8414b' : '#2b2233', 'left');
   const bx = 250, by = 38, bw = 380, bh = 20;
-  ctx.fillStyle = '#ff7eb6'; rrect(ctx, bx, by, bw, bh, 8); ctx.fill();
+  ctx.fillStyle = bike.color; rrect(ctx, bx, by, bw, bh, 8); ctx.fill();
   ctx.fillStyle = '#16161c'; rrect(ctx, bx, by, Math.max(10, bw * Math.min(1, cov)), bh, 8); ctx.fill();
   ctx.strokeStyle = '#2b2233'; rrect(ctx, bx, by, bw, bh, 8); ctx.stroke();
   ctx.strokeStyle = '#ffe14d'; ctx.lineWidth = 4; line(ctx, bx + bw * PAINT_GOAL, by - 6, bx + bw * PAINT_GOAL, by + bh + 6);
   text(`黒さ ${Math.floor(cov * 100)}%（目標 ${PAINT_GOAL * 100}%）`, bx + bw / 2, 24, 14, '#2b2233');
+  // リズムメーター（元ドラマー）
+  hudBox(668, 212);
+  drawDrum(712, 50, 1 + Math.max(0, 1 - ph / 0.18) * 0.25, near < 0.11);
+  text('リズム塗り', 800, 30, 16);
+  text(paint.combo > 0 ? `${paint.combo} コンボ` : '拍に合わせてタップ', 800, 55, paint.combo > 0 ? 17 : 12, paint.combo > 0 ? '#c2337a' : '#5b4f63');
 
   if (mode === 'paint' && !paint.done) {
-    if (paint.time > PAINT_TIME - 3) text('ドラッグ／矢印キー＋Spaceで塗る', W / 2, 520, 18, '#fff', 'center', '#2b2233', 5);
+    if (paint.time > bike.time - 4) {
+      text('ドラッグ／矢印キー＋Spaceで塗る', W / 2, 496, 18, '#fff', 'center', '#2b2233', 5);
+      text('「カッ」の拍に合わせてタップすると、ドカンと塗れる', W / 2, 522, 16, '#ffe14d', 'center', '#2b2233', 5);
+    }
     // カーソル（ブラシの大きさ＋スプレー缶）
     ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
     circle(ctx, paint.cx, paint.cy, BRUSH); ctx.stroke(); ctx.setLineDash([]);
@@ -791,11 +1022,16 @@ function drawPaint() {
 function paintResult() {
   backdrop = 'paint';
   if (paint.success) {
+    const joke = {
+      mama: '…カゴの名札だけ、なぜか塗れなかった。',
+      kids: '…旗の「ちびっこ」の文字が、とても目立つ。',
+      tandem: '…うしろの席が空いているのが、とても目立つ。',
+    }[bike.kind];
     showOverlay(
       `<h2>まっくろ！（${Math.floor(paint.cov * 100)}%）</h2>
-       <p>…カゴの名札だけ、なぜか塗れなかった。</p>
+       <p>${joke}${paint.best >= 2 ? `<br>リズム塗り、最高 ${paint.best} コンボ。部活の日々は、むだじゃなかった。` : ''}</p>
        <p class="note">そのとき。遠くから「ピーポー…」という音。</p>`,
-      [{ label: 'にげる（ステージ2へ）', primary: true, action: startRun }],
+      [{ label: 'にげる（ステージ3へ）', primary: true, action: startRun }],
       'top'
     );
   } else {
@@ -804,47 +1040,67 @@ function paintResult() {
 }
 
 // ============================================================
-// ステージ2：にげろ！（でも結局…）
+// ステージ3：にげろ！（でも結局…）
 // ============================================================
 const GOAL_M = 500, PX_PER_M = 40, GOAL_PX = GOAL_M * PX_PER_M;
 const GRAV = 2600, JUMP1 = 920, JUMP2 = 800, MAX_HITS = 3;
-const POLICE_LINES = ['とまりなさ〜い', 'その自転車、さっきまでピンクだったよね？', '名札、見えてますよ〜', 'ペンキ、まだ乾いてないよ〜', 'ヘルメットもかぶろうね〜'];
+const POLICE_LINES = ['とまりなさ〜い', 'その自転車、さっきまで色がちがったよね？', 'ペンキ、まだ乾いてないよ〜', 'ヘルメットもかぶろうね〜', '人ごみ、すり抜けないで〜', 'リズムに乗らないで〜'];
+const COUNT_WORDS = ['ワン', 'ツー', 'スリー', 'フォー！'];
 const run = {};
 const pl = {};
 
 function startRun() {
   hideOverlay();
   mode = 'run';
-  reachedStage2 = true;
+  reachedRun = true;
   Object.assign(run, {
     t: 0, dist: 0, speed: 360, obs: [], nextSpawn: 700, hits: 0, inv: 0, slow: 0, shake: 0,
-    police: 0.15, calm: 0, sirenT: 0, sirenHi: false, lineI: 0, lineT: 0,
-    count: 1.8, ang: 0, end: null, endT: 0, finalSpeed: 0,
+    police: 0.15, calm: 0, sirenT: 0.2, sirenHi: false, lineI: 0, lineT: 0,
+    count: 2.0, countN: 0, beatT: BEAT / 2, step: -1, ang: 0, end: null, endT: 0, finalSpeed: 0,
+    passes: 0, blockT: 0, crowdHint: false, saidKoban: false,
   });
-  Object.assign(pl, { x: 330, y: GROUND, vy: 0, onGround: true, jumps: 2 });
+  Object.assign(pl, { x: 330, y: GROUND, vy: 0, onGround: true, jumps: 2, sq: 0, sqCool: 0 });
   particles.length = 0; popups.length = 0;
 }
 
 function jump() {
   if (mode !== 'run' || run.count > 0 || run.end) return;
   if (pl.jumps <= 0) return;
-  if (pl.jumps === 2) { pl.vy = -JUMP1; Sound.jump(); }
-  else { pl.vy = -JUMP2; Sound.jump2(); for (let i = 0; i < 6; i++) particles.push({ x: pl.x - 20, y: pl.y - 10, vx: rand(-120, -40), vy: rand(-40, 60), r: rand(2, 4), life: 0.4, max: 0.4, color: '#ffffff' }); }
+  pl.sq = 0;
+  if (pl.jumps === 2) { pl.vy = -JUMP1 * bike.jump; Sound.jump(); }
+  else {
+    pl.vy = -JUMP2 * bike.jump; Sound.jump2();
+    for (let i = 0; i < 6; i++) particles.push({ x: pl.x - 20, y: pl.y - 10, vx: rand(-120, -40), vy: rand(-40, 60), r: rand(2, 4), life: 0.4, max: 0.4, color: '#ffffff' });
+  }
   pl.jumps--; pl.onGround = false;
+}
+
+// ゴウの特技：体を細くして、人のすき間をすり抜ける
+function squeeze() {
+  if (mode !== 'run' || run.count > 0 || run.end) return;
+  if (!pl.onGround || pl.sq > 0 || pl.sqCool > 0) return;
+  pl.sq = bike.sqTime;
+  Sound.whoosh();
+  addPopup('スッ…', pl.x, pl.y - 190, '#5b4f63', 24);
 }
 
 function spawnObstacle() {
   const r = Math.random();
   let o;
-  if (r < 0.26) o = { type: 'cone', w: 34, h: 46 };
-  else if (r < 0.44) o = { type: 'bin', w: 40, h: 58 };
-  else if (r < 0.58) o = { type: 'puddle', w: 90, h: 12 };
-  else if (r < 0.72) o = { type: 'cat', w: 46, h: 36, vx: -50 };
-  else if (r < 0.86 && run.dist > 3000) o = { type: 'cones2', w: 100, h: 46 };
+  if (run.dist > 1800 && r < 0.2) o = { type: 'crowd', w: 130, h: 160, crowd: true };
+  else if (r < 0.38) o = { type: 'cone', w: 34, h: 46 };
+  else if (r < 0.52) o = { type: 'bin', w: 40, h: 58 };
+  else if (r < 0.64) o = { type: 'puddle', w: 90, h: 12 };
+  else if (r < 0.76) o = { type: 'cat', w: 46, h: 36, vx: -50 };
+  else if (r < 0.88 && run.dist > 3000) o = { type: 'cones2', w: 100, h: 46 };
   else o = { type: 'onigiri', w: 30, h: 28, yOff: 200, pickup: true };
   o.x = W + 80;
   o.y = GROUND - (o.yOff || 0);
   run.obs.push(o);
+  if (o.crowd && !run.crowdHint) {
+    run.crowdHint = true;
+    addPopup('人の列！ ↓ か左側タップで、すり抜け', W / 2, 150, '#c2337a', 26, 2.2);
+  }
 }
 
 function hitPlayer(o) {
@@ -854,6 +1110,7 @@ function hitPlayer(o) {
   Sound.hit();
   if (o.type === 'cat') { Sound.meow(); addPopup('ニャッ！？', o.x, o.y - 60, '#d97a00', 24); o.flee = true; }
   else if (o.type === 'puddle') addPopup('つるっ', pl.x, pl.y - 190, '#2b6a9a');
+  else if (o.type === 'crowd') addPopup('すみません！', pl.x, pl.y - 190, '#c2337a');
   else addPopup(pick(['あいたっ', 'うわぁ', 'ペンキが〜']), pl.x, pl.y - 190);
   if (run.hits >= MAX_HITS) {
     run.end = 'caught'; run.endT = 1.8;
@@ -864,8 +1121,25 @@ function hitPlayer(o) {
 
 function aabb(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
 
+// ゴウが口で刻むドラム（8分音符ごと）
+function onStep(s) {
+  if (s < 8) { // カウント（スティックを4回）
+    if (s % 2 === 0) { Sound.stick(); run.countN = s / 2 + 1; }
+    return;
+  }
+  if (run.end === 'caught') return;
+  if (run.end === 'escaped') { if (!run.crashed) { run.crashed = true; Sound.crash(); } return; }
+  const k = s % 8;
+  Sound.hat();
+  if (k === 0 || k === 4 || k === 5) Sound.kick();
+  if (k === 2 || k === 6) Sound.snare(0.05);
+  if (s % 32 >= 28 && k !== 6) Sound.snare(0.035); // 4小節ごとのフィル
+}
+
 function updateRun(dt) {
   run.t += dt;
+  run.beatT += dt;
+  while (run.beatT >= BEAT / 2) { run.beatT -= BEAT / 2; run.step++; onStep(run.step); }
   // サイレン
   run.sirenT -= dt;
   if (run.sirenT <= 0 && run.end !== 'escaped') { Sound.siren(run.sirenHi); run.sirenHi = !run.sirenHi; run.sirenT = 0.4; }
@@ -880,17 +1154,19 @@ function updateRun(dt) {
     run.finalSpeed = Math.max(0, run.finalSpeed - 420 * dt);
     sp = run.finalSpeed;
   } else {
-    run.speed = Math.min(620, 360 + run.t * 7);
+    run.speed = Math.min(620, 360 + run.t * 7) * bike.speedMul;
     sp = run.speed * (run.slow > 0 ? 0.6 : 1);
     run.finalSpeed = sp;
   }
-  run.slow -= dt; run.inv -= dt; run.shake = Math.max(0, run.shake - dt);
+  run.slow -= dt; run.inv -= dt; run.blockT -= dt; run.shake = Math.max(0, run.shake - dt);
   run.dist += sp * dt;
   run.ang += sp * dt / 30;
 
   // 自分
   pl.vy += GRAV * dt; pl.y += pl.vy * dt;
   if (pl.y >= GROUND) { pl.y = GROUND; pl.vy = 0; pl.onGround = true; pl.jumps = 2; }
+  if (pl.sq > 0) { pl.sq -= dt; if (pl.sq <= 0) pl.sqCool = 0.25; }
+  else pl.sqCool = Math.max(0, pl.sqCool - dt);
 
   // 障害物
   if (!run.end && run.dist < GOAL_PX - 900) {
@@ -903,15 +1179,24 @@ function updateRun(dt) {
     o.x -= sp * dt;
     if (o.flee) { o.y -= 260 * dt; o.x += 120 * dt; }
     if (o.type === 'cat' && !o.flee) o.x += o.vx * dt;
-    if (o.x < -140 || o.y < -100) { run.obs.splice(i, 1); continue; }
+    if (o.x < -160 || o.y < -100) { run.obs.splice(i, 1); continue; }
     if (o.used || o.flee) continue;
-    const ob = { x: o.x - o.w / 2 + 4, y: o.y - o.h + 4, w: o.w - 8, h: o.h - 4 };
-    if (aabb(pb, ob)) {
-      if (o.pickup) {
-        o.used = true; run.calm = Math.min(0.3, run.calm + 0.15); Sound.yum();
-        addPopup('おにぎり！ちょっと離れた', o.x, o.y - 40, '#1f8a4c', 22);
-        run.obs.splice(i, 1);
-      } else { o.used = true; hitPlayer(o); }
+    const ob = o.crowd
+      ? { x: o.x - o.w / 2 + 8, y: -1000, w: o.w - 16, h: o.y + 1000 } // 人の列は、跳んでも越えられない
+      : { x: o.x - o.w / 2 + 4, y: o.y - o.h + 4, w: o.w - 8, h: o.h - 4 };
+    if (!aabb(pb, ob)) continue;
+    o.used = true;
+    if (o.pickup) {
+      run.calm = Math.min(0.3, run.calm + 0.15); Sound.yum();
+      addPopup('おにぎり！ちょっと離れた', o.x, o.y - 40, '#1f8a4c', 22);
+      run.obs.splice(i, 1);
+    } else if (o.crowd && pl.sq > 0) {
+      o.passed = true; run.passes++;
+      run.calm = Math.min(0.4, run.calm + 0.12); run.blockT = 2.2;
+      Sound.whoosh(); Sound.crash();
+      addPopup('すり抜け成功！', pl.x, pl.y - 200, '#1f8a4c', 30);
+    } else {
+      hitPlayer(o);
     }
   }
 
@@ -934,6 +1219,18 @@ function updateRun(dt) {
       if (run.end === 'caught') endingCaught(); else endingEscaped();
     }
   }
+}
+
+function drawPedestrian(c, x, y, col, lean = 0) {
+  c.save(); c.translate(x, y); c.rotate(lean); c.lineCap = 'round';
+  c.strokeStyle = '#3b3b48'; c.lineWidth = 10; line(c, -7, -50, -8, -4); line(c, 7, -50, 8, -4);
+  c.fillStyle = col; c.strokeStyle = '#2b2233'; c.lineWidth = 3;
+  rrect(c, -18, -110, 36, 64, 12); c.fill(); c.stroke();
+  c.fillStyle = '#ffdcb8'; circle(c, 0, -132, 20); c.fill(); c.stroke();
+  c.fillStyle = '#3a2a20'; c.beginPath(); c.arc(0, -136, 21, Math.PI, 0); c.closePath(); c.fill();
+  c.fillStyle = '#2b2233'; circle(c, -6, -130, 2.5); c.fill(); circle(c, 6, -130, 2.5); c.fill();
+  c.fillStyle = '#5b4a3a'; rrect(c, 12, -80, 16, 22, 3); c.fill(); c.stroke();
+  c.restore();
 }
 
 function drawObstacle(o) {
@@ -961,8 +1258,17 @@ function drawObstacle(o) {
       ctx.fillStyle = 'rgba(255,255,255,0.7)'; ellipse(ctx, x - 14, y - 4, 12, 2.5);
       break;
     case 'cat':
-      drawCat(ctx, x, y, 1.1, { color: '#f2a65a', surprised: o.flee, flip: false });
+      drawCat(ctx, x, y, 1.1, { color: '#f2a65a', surprised: o.flee });
       break;
+    case 'crowd': {
+      const open = o.passed ? 14 : 0;
+      drawPedestrian(ctx, x - 42 - open, y, '#6aa5e8', o.passed ? -0.12 : 0);
+      drawPedestrian(ctx, x, y, '#e88a6a', 0);
+      drawPedestrian(ctx, x + 42 + open, y, '#8bc96a', o.passed ? 0.12 : 0);
+      if (o.passed) text('わっ', x, y - 186, 22, '#c2337a', 'center', '#fff', 5);
+      else if (!o.used) text('ぎゅうぎゅう', x, y - 186, 18, '#2b2233', 'center', '#fff', 5);
+      break;
+    }
     case 'onigiri': {
       const by = y + Math.sin(run.t * 5) * 4;
       ctx.fillStyle = '#fff';
@@ -981,25 +1287,35 @@ function drawRun() {
   const kx = pl.x + (GOAL_PX + 380 - run.dist);
   if (kx < W + 50) { drawKoban(ctx, kx, GROUND); drawOfficer(ctx, kx + 230, GROUND, 0.9); }
   for (const o of run.obs) drawObstacle(o);
-  // 自分（無敵中は点滅）
+  // 自分（無敵中は点滅。すり抜け中は細くなる）
   const blink = run.inv > 0 && Math.floor(run.inv * 12) % 2 === 0;
   if (!blink) {
-    const expr = run.end === 'caught' ? 'sad' : run.inv > 0.6 ? 'ouch' : 'panic';
-    drawRider(ctx, pl.x, pl.y, { color: '#16161c', ang: run.ang || 0, expr, sweat: true });
+    const thin = pl.sq > 0;
+    const expr = run.end === 'caught' ? 'sad' : thin ? 'grin' : run.inv > 0.6 ? 'ouch' : 'panic';
+    if (thin) { ctx.save(); ctx.translate(pl.x, pl.y); ctx.scale(0.4, 1.03); ctx.translate(-pl.x, -pl.y); }
+    drawRider(ctx, pl.x, pl.y, { kind: bike.kind, color: '#16161c', ang: run.ang || 0, expr, sweat: !thin });
+    if (thin) {
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 3;
+      for (let i = 0; i < 4; i++) { const yy = pl.y - 30 - i * 35; line(ctx, pl.x - 80 - i * 8, yy, pl.x - 36, yy); }
+    }
   }
   // パトカー
   const cx = lerp(-260, 120, clamp(run.police, -0.3, 1.1));
   drawPoliceCar(ctx, cx, GROUND + 4, run.t || 0);
-  if (cx + 200 > 40 && run.end !== 'escaped') bubble(clamp(cx + 120, 120, W - 120), GROUND - 130, run.end === 'caught' ? 'はい、そこまで〜' : POLICE_LINES[run.lineI], 16);
+  if (cx + 200 > 40 && run.end !== 'escaped') {
+    const say = run.end === 'caught' ? 'はい、そこまで〜' : run.blockT > 0 ? 'すみませ〜ん、通してくださ〜い' : POLICE_LINES[run.lineI];
+    bubble(clamp(cx + 120, 120, W - 120), GROUND - 130, say, 16);
+  }
   ctx.restore();
 
   // HUD
-  ctx.fillStyle = 'rgba(255,252,240,0.92)'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
-  rrect(ctx, 14, 12, 640, 60, 14); ctx.fill(); ctx.stroke();
-  text('ステージ2　にげろ！（でも…）', 30, 30, 20, '#2b2233', 'left');
+  hudBox(14, 640);
+  text('ステージ3　にげろ！（でも…）', 30, 30, 20, '#2b2233', 'left');
   let hearts = '';
   for (let i = 0; i < MAX_HITS; i++) hearts += i < MAX_HITS - run.hits ? '♥' : '♡';
   text('のこり ' + hearts, 30, 56, 18, '#e8414b', 'left');
+  text('すり抜け ' + (run.passes || 0), 150, 56, 15, '#1f8a4c', 'left');
   const m = Math.min(GOAL_M, Math.floor((run.dist || 0) / PX_PER_M));
   const bx = 250, by = 38, bw = 380, bh = 20;
   ctx.fillStyle = '#ddd'; rrect(ctx, bx, by, bw, bh, 8); ctx.fill();
@@ -1007,18 +1323,29 @@ function drawRun() {
   ctx.strokeStyle = '#2b2233'; rrect(ctx, bx, by, bw, bh, 8); ctx.stroke();
   text(`${m} / ${GOAL_M} m`, bx + bw / 2, 24, 14);
 
+  if (mode === 'run' && !run.end) { // 画面ボタン（スマホ用。PCではキーの目印）
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2b2233'; ctx.lineWidth = 3;
+    rrect(ctx, 16, 474, 210, 52, 14); ctx.fill(); ctx.stroke();
+    rrect(ctx, W - 226, 474, 210, 52, 14); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha = 1;
+    text('↓ すり抜け', 121, 500, 20, pl.sq > 0 ? '#1f8a4c' : '#2b2233');
+    text('↑ ジャンプ', W - 121, 500, 20);
+  }
   if (mode === 'run' && run.count > 0) {
-    text(run.count > 0.6 ? 'よーい…' : 'ドン！', W / 2, H / 2 - 60, 64, '#fff', 'center', '#2b2233', 10);
-    text('Space／↑／タップでジャンプ（2段まで）', W / 2, H / 2 + 10, 22, '#fff', 'center', '#2b2233', 6);
+    text(COUNT_WORDS[clamp(run.countN - 1, 0, 3)], W / 2, H / 2 - 80, 64, '#fff', 'center', '#2b2233', 10);
+    text('（元ドラマーのカウント）', W / 2, H / 2 - 30, 18, '#fff', 'center', '#2b2233', 5);
+    text('ジャンプ：Space／↑／右側タップ　すり抜け：↓／左側タップ', W / 2, H / 2 + 12, 20, '#fff', 'center', '#2b2233', 6);
   }
 }
 
 // ============================================================
 // エンディング（どれも、自転車は持ち主のもとへ）
 // ============================================================
-function endButtons() {
-  const b = [{ label: 'もう一回（ステージ1から）', primary: true, action: startPaint }];
-  if (reachedStage2) b.push({ label: 'ステージ2だけ', action: startRun });
+function endButtons(fromRun) {
+  const b = [{ label: 'もう一回（自転車えらびから）', primary: true, action: startSelect }];
+  if (fromRun) b.push({ label: '同じ自転車でステージ3だけ', action: startRun });
+  else b.push({ label: '同じ自転車で塗りなおす', action: startPaint });
   b.push({ label: 'タイトルへ', action: goTitle });
   return b;
 }
@@ -1026,20 +1353,22 @@ function endingPaintFail() {
   backdrop = 'endPaint';
   showOverlay(
     `<p class="end">END：まだらのごめんなさい</p>
-     <p>時間切れ。まだらの自転車を見て、持ち主がひとこと。<br><b>「…それ、わたしのだよね？」</b></p>
-     <p>ゴウは素直に自転車を返して、ペンキを全部落として、深く謝った。</p>
-     <p class="score">黒さ ${Math.floor(paint.cov * 100)}%（目標 ${PAINT_GOAL * 100}%）</p>`,
-    endButtons(), 'top'
+     <p>時間切れ。まだらの自転車を見て、持ち主がひとこと。<b>「…それ、わたしのだよね？」</b><br>
+     ゴウは得意のすり抜けで逃げようとした。でも持ち主は、すき間を作らなかった。<br>
+     ゴウは素直に自転車を返して、ペンキを全部落として、深く謝った。</p>
+     <p class="score">黒さ ${Math.floor(paint.cov * 100)}%（目標 ${PAINT_GOAL * 100}%）／ リズム塗り 最高 ${paint.best} コンボ</p>`,
+    endButtons(false), 'top'
   );
 }
 function endingCaught() {
   backdrop = 'endCaught';
   showOverlay(
-    `<p class="end">END：お説教3時間コース</p>
+    `<p class="end">END：お説教3時間コース（＋1時間）</p>
      <p>ゴウは、おまわりさんに、やさしく、なが〜く説教された。<br>
+     説教のあいだ、ひざでずっとリズムを刻んでいたので、さらに1時間のびた。<br>
      自転車は持ち主のもとへ。ゴウは菓子折りを持って謝りに行った。</p>
-     <p class="score">走ったきょり ${Math.min(GOAL_M, Math.floor(run.dist / PX_PER_M))} m</p>`,
-    endButtons(), 'top'
+     <p class="score">走ったきょり ${Math.min(GOAL_M, Math.floor(run.dist / PX_PER_M))} m ／ すり抜け ${run.passes} 回</p>`,
+    endButtons(true), 'top'
   );
 }
 function endingEscaped() {
@@ -1048,9 +1377,10 @@ function endingEscaped() {
   showOverlay(
     `<p class="end">END：にげた先は、こうばんでした</p>
      <p>逃げ切った…と思ったら、目の前は交番だった。<br>
-     ゴウは自転車を持ち主に返して、全力で謝った。ペンキは水性だったので、すぐ落ちた。</p>
-     <p class="score">ぶつかった回数 ${run.hits} 回　／　タイム ${run.t.toFixed(1)} 秒</p>`,
-    endButtons(), 'top'
+     ゴウは自転車を持ち主に返して、全力で謝った。ペンキは水性だったので、すぐ落ちた。<br>
+     お詫びに、エアドラムを一曲ささげた。…それは、いらなかった。</p>
+     <p class="score">ぶつかった回数 ${run.hits} 回 ／ すり抜け ${run.passes} 回 ／ タイム ${run.t.toFixed(1)} 秒</p>`,
+    endButtons(true), 'top'
   );
 }
 
@@ -1070,18 +1400,23 @@ const scenes = {
   story() {
     if (!bgGarage) buildGarage();
     ctx.drawImage(bgGarage, 0, 0, W, H);
-    drawBike(ctx, 560, 470, { color: '#ff7eb6' });
-    drawGou(ctx, 380, 470, 1.3, { expr: 'panic', sweat: true });
-    text('？', 300, 250 + Math.sin(globalT * 3) * 6, 60, '#2b2233', 'center', '#fff', 8);
-    text('？', 470, 235 + Math.cos(globalT * 3) * 6, 44, '#2b2233', 'center', '#fff', 8);
-    text('〜 画面の外で、いろいろあった 〜', W / 2, 515, 26, '#fff', 'center', '#2b2233', 7);
+    drawBike(ctx, 440, 470, { kind: 'tandem', color: BIKES.tandem.color });
+    drawBike(ctx, 640, 470, { kind: 'mama', color: BIKES.mama.color });
+    drawBike(ctx, 820, 470, { kind: 'kids', color: BIKES.kids.color });
+    // スティックで、ついリズムをとってしまう
+    const hit = Math.floor(globalT * 4) % 2 === 0;
+    drawGou(ctx, 160, 470, 1.3, { expr: 'panic', sweat: true, sticks: hit ? 1 : 2 });
+    text('？', 520, 270 + Math.sin(globalT * 3) * 6, 56, '#2b2233', 'center', '#fff', 8);
+    text('？', 740, 280 + Math.cos(globalT * 3) * 6, 44, '#2b2233', 'center', '#fff', 8);
+    text('〜 画面の外で、なぜか3台あつまった 〜', W / 2, 515, 26, '#fff', 'center', '#2b2233', 7);
   },
+  select: drawSelect,
   paint: drawPaint,
   run: drawRun,
   endPaint() {
     if (!bgGarage) buildGarage();
     ctx.drawImage(bgGarage, 0, 0, W, H);
-    drawBike(ctx, 500, 470, { color: '#ff7eb6', blobs: true });
+    drawBike(ctx, 500, 470, { kind: bike.kind, color: bike.color, blobs: true });
     drawGou(ctx, 320, 470, 1.25, { bow: true, expr: 'bow', spots: 4, sweat: true });
     drawOwner(ctx, 680, 470, 1.25, { expr: 'hmm', cross: true });
     bubble(680, 250, '…それ、わたしのだよね？', 18);
@@ -1091,20 +1426,23 @@ const scenes = {
     drawStreet(0, globalT);
     drawOfficer(ctx, 560, GROUND, 1.25, { finger: true });
     drawGou(ctx, 400, GROUND, 1.2, { bow: true, expr: 'bow', sweat: true });
-    drawBike(ctx, 790, GROUND, { color: '#16161c' });
-    drawOwner(ctx, 880, GROUND, 1.1, {});
-    bubble(560, 250, 'いいかい、そもそもね…', 18);
+    drawBike(ctx, 790, GROUND, { kind: bike.kind, color: '#16161c' });
+    drawOwner(ctx, 890, GROUND, 1.1, {});
+    bubble(560, 250, 'ひざでリズムをとらない！', 18);
+    const tap = Math.floor(globalT * 4) % 2 === 0;
+    if (tap) text('♪', 352, GROUND - 60, 26, '#c2337a', 'center', '#fff', 5);
     text('〜 3時間後 〜', 160, 500, 30, '#fff', 'center', '#2b2233', 7);
   },
   endEscaped() {
     drawStreet(0, globalT);
     drawKoban(ctx, 690, GROUND);
     drawOfficer(ctx, 640, GROUND, 1.1, {});
-    drawOwner(ctx, 520, GROUND, 1.15, {});
-    drawGou(ctx, 340, GROUND, 1.2, { bow: true, expr: 'bow', sweat: true });
-    drawBike(ctx, 170, GROUND, { color: '#7a7a86' });
-    bubble(520, 250, '水性ペンキでよかった…', 18);
-    bubble(330, 300, 'ほんとうに、ごめんなさい！', 18);
+    drawOwner(ctx, 520, GROUND, 1.15, { expr: 'hmm' });
+    const hit = Math.floor(globalT * 4) % 2 === 0;
+    drawGou(ctx, 340, GROUND, 1.2, { expr: 'grin', sweat: true, sticks: hit ? 1 : 2 });
+    drawBike(ctx, 170, GROUND, { kind: bike.kind, color: '#7a7a86' });
+    bubble(520, 250, 'エアドラムは、いらない…', 18);
+    bubble(330, 260, 'おわびの一曲です！', 18);
   },
 };
 

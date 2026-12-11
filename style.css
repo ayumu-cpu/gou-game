@@ -129,3 +129,15 @@ canvas {
 #overlay.top { padding: 0.6em; }
 #overlay.top .panel { font-size: 0.82em; padding: 0.6em 1.2em 0.7em; line-height: 1.45; }
 #overlay.top .buttons { margin-top: 0.4em; }
+
+.panel .profile {
+  display: inline-block;
+  font-size: 0.95em;
+  font-weight: bold;
+  background: #2b2233;
+  color: #ffe14d;
+  padding: 0.2em 0.8em;
+  border-radius: 0.6em;
+}
+#overlay.top .panel { max-width: 56em; }
+#overlay.top .buttons button { font-size: 0.95em; padding: 0.35em 1em; }
