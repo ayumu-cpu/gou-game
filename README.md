@@ -51,3 +51,7 @@ python3 -m http.server 8000
 - `PAINT_GOAL` / `BRUSH` / `BEAT`：ステージ2の目標・筆の太さ・メトロノームの速さ
 - `GOAL_M`：ステージ3のゴールまでの距離
 - `GRAV` / `JUMP1` / `JUMP2` / `MAX_HITS`：ジャンプの重さと、つかまるまでの回数
+
+## おまけ：ぜったいゴウキ鑑定所
+質問に答えると、どう答えても「あべごうき」と判定されるジョークアプリ。`kantei/` にある。
+公開版：<https://ayumu-cpu.github.io/gou-game/kantei/>
